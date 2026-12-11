@@ -1,0 +1,56 @@
+
+-- Steal a Phone - Auto Farm GUI
+-- Place this LocalScript in StarterPlayerScripts
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AutoFarmGUI"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(260, 340)
+frame.Position = UDim2.new(0.5, -130, 0.5, -170)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+frame.Parent = gui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 45)
+title.Text = "STEAL A PHONE | AUTO FARM"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.BackgroundColor3 = Color3.fromRGB(50, 50, 75)
+title.Parent = frame
+
+local features = {
+    "Auto Train",
+    "Auto 2x Click",
+    "Auto Grab Rare Egg",
+    "Auto Equip Best Phone",
+    "Auto Reconnect"
+}
+
+local enabled = {}
+
+for i, name in ipairs(features) do
+    enabled[name] = false
+
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0.9, 0, 0, 45)
+    button.Position = UDim2.new(0.05, 0, 0, 55 + (i-1)*53)
+    button.BackgroundColor3 = Color3.fromRGB(65, 65, 85)
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Text = name .. ": OFF"
+    button.Parent = frame
+
+    button.MouseButton1Click:Connect(function()
+        enabled[name] = not enabled[name]
+        button.Text = name .. (enabled[name] and ": ON" or ": OFF")
+        button.BackgroundColor3 = enabled[name]
+            and Color3.fromRGB(30, 140, 80)
+            or Color3.fromRGB(65, 65, 85)
+    end)
+end
+
+print("Auto Farm GUI loaded!")
