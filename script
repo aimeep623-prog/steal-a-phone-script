@@ -1,0 +1,236 @@
+-- Put this Script in ServerScriptService.
+-- It creates its own RemoteEvents in ReplicatedStorage/Remotes.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
+
+----------------------------------------------------------------
+-- CONFIG
+----------------------------------------------------------------
+local CONFIG = {
+	EquipSlots = 3,
+	ClickCooldown = 0.1,
+	-- Gamepass IDs. 0 = free for everyone (handy while testing).
+	Passes = {
+		DoubleClick = 0,
+		AutoClick = 0,
+		AutoTrain = 0,
+		AutoHatch = 0,
+		AutoEquipBest = 0,
+	},
+}
+
+local EGGS = {
+	{ Name = "Basic Egg", Cost = 100, Pets = {
+		{ Name = "Cat", Mult = 1.2, Weight = 70 },
+		{ Name = "Dog", Mult = 1.5, Weight = 25 },
+		{ Name = "Dragon", Mult = 3, Weight = 5 },
+	}},
+	{ Name = "Rare Egg", Cost = 1000, Pets = {
+		{ Name = "Fox", Mult = 3, Weight = 65 },
+		{ Name = "Wolf", Mult = 5, Weight = 30 },
+		{ Name = "Phoenix", Mult = 12, Weight = 5 },
+	}},
+	{ Name = "Epic Egg", Cost = 10000, Pets = {
+		{ Name = "Griffin", Mult = 10, Weight = 60 },
+		{ Name = "Unicorn", Mult = 20, Weight = 35 },
+		{ Name = "Hydra", Mult = 50, Weight = 5 },
+	}},
+}
+-- Most expensive first, so "best egg" = first one the player can afford.
+table.sort(EGGS, function(a, b) return a.Cost > b.Cost end)
+
+----------------------------------------------------------------
+-- REMOTES
+----------------------------------------------------------------
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+remotes.Parent = ReplicatedStorage
+
+local function makeRemote(name)
+	local r = Instance.new("RemoteEvent")
+	r.Name = name
+	r.Parent = remotes
+	return r
+end
+
+local ClickRemote = makeRemote("Click")     -- manual click / train
+local ToggleRemote = makeRemote("Toggle")   -- (settingName, bool)
+local HatchRemote = makeRemote("Hatch")     -- manual hatch of best egg
+local EquipBestRemote = makeRemote("EquipBest")
+
+----------------------------------------------------------------
+-- PLAYER DATA (in memory; add DataStore saving for a real game)
+----------------------------------------------------------------
+local data = {}
+local VALID_SETTINGS = {
+	AutoClick = "AutoClick",
+	AutoTrain = "AutoTrain",
+	AutoHatch = "AutoHatch",
+	AutoEquipBest = "AutoEquipBest",
+}
+
+local function ownsPass(player, key)
+	local id = CONFIG.Passes[key]
+	if id == 0 then return true end
+	local ok, owns = pcall(function()
+		return MarketplaceService:UserOwnsGamePassAsync(player.UserId, id)
+	end)
+	return ok and owns
+end
+
+local function sync(player)
+	local d = data[player]
+	local stats = player:FindFirstChild("leaderstats")
+	if not (d and stats) then return end
+	stats.Strength.Value = math.floor(d.Strength)
+	stats.Coins.Value = math.floor(d.Coins)
+	stats.Pets.Value = #d.Pets
+end
+
+local function petMultiplier(d)
+	local total = 0
+	for _, pet in ipairs(d.Equipped) do
+		total += pet.Mult
+	end
+	return math.max(total, 1)
+end
+
+----------------------------------------------------------------
+-- CORE ACTIONS
+----------------------------------------------------------------
+local function equipBest(player)
+	local d = data[player]
+	if not d then return end
+	local sorted = table.clone(d.Pets)
+	table.sort(sorted, function(a, b) return a.Mult > b.Mult end)
+	d.Equipped = {}
+	for i = 1, math.min(CONFIG.EquipSlots, #sorted) do
+		d.Equipped[i] = sorted[i]
+	end
+end
+
+local function doClick(player)
+	local d = data[player]
+	if not d then return end
+	local base = d.Owns.DoubleClick and 2 or 1 -- 2x click perk
+	local gain = base * petMultiplier(d)
+	d.Strength += gain
+	d.Coins += gain
+	sync(player)
+end
+
+local function rollPet(egg)
+	local total = 0
+	for _, p in ipairs(egg.Pets) do total += p.Weight end
+	local roll = math.random() * total
+	for _, p in ipairs(egg.Pets) do
+		roll -= p.Weight
+		if roll <= 0 then return p end
+	end
+	return egg.Pets[1]
+end
+
+local function hatchBest(player)
+	local d = data[player]
+	if not d then return end
+	for _, egg in ipairs(EGGS) do -- already sorted best-first
+		if d.Coins >= egg.Cost then
+			d.Coins -= egg.Cost
+			local pet = rollPet(egg)
+			table.insert(d.Pets, { Name = pet.Name, Mult = pet.Mult })
+			if d.Settings.AutoEquipBest then
+				equipBest(player)
+			end
+			sync(player)
+			return pet
+		end
+	end
+end
+
+----------------------------------------------------------------
+-- PLAYER LIFECYCLE
+----------------------------------------------------------------
+Players.PlayerAdded:Connect(function(player)
+	local stats = Instance.new("Folder")
+	stats.Name = "leaderstats"
+	for _, name in ipairs({ "Strength", "Coins", "Pets" }) do
+		local v = Instance.new("NumberValue")
+		v.Name = name
+		v.Parent = stats
+	end
+	stats.Parent = player
+
+	data[player] = {
+		Strength = 0,
+		Coins = 150,
+		Pets = {},
+		Equipped = {},
+		LastClick = 0,
+		Settings = { AutoClick = false, AutoTrain = false, AutoHatch = false, AutoEquipBest = false },
+		Owns = {},
+	}
+	for key in pairs(CONFIG.Passes) do
+		data[player].Owns[key] = ownsPass(player, key)
+	end
+	sync(player)
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	data[player] = nil
+end)
+
+----------------------------------------------------------------
+-- REMOTE HANDLERS (server validates everything)
+----------------------------------------------------------------
+ClickRemote.OnServerEvent:Connect(function(player)
+	local d = data[player]
+	if not d then return end
+	local now = os.clock()
+	if now - d.LastClick < CONFIG.ClickCooldown then return end
+	d.LastClick = now
+	doClick(player)
+end)
+
+ToggleRemote.OnServerEvent:Connect(function(player, setting, enabled)
+	local d = data[player]
+	if not d or type(setting) ~= "string" or type(enabled) ~= "boolean" then return end
+	if not VALID_SETTINGS[setting] then return end
+	if enabled and not d.Owns[setting] then return end -- needs the pass
+	d.Settings[setting] = enabled
+end)
+
+HatchRemote.OnServerEvent:Connect(function(player)
+	hatchBest(player)
+end)
+
+EquipBestRemote.OnServerEvent:Connect(function(player)
+	equipBest(player)
+	sync(player)
+end)
+
+----------------------------------------------------------------
+-- AUTO LOOP (one loop for everyone, ticks every 0.5s)
+----------------------------------------------------------------
+task.spawn(function()
+	local tick = 0
+	while true do
+		task.wait(0.5)
+		tick += 1
+		for player, d in pairs(data) do
+			if d.Settings.AutoClick then
+				doClick(player)            -- every 0.5s
+			end
+			if d.Settings.AutoTrain and tick % 2 == 0 then
+				doClick(player)            -- every 1s
+			end
+			if d.Settings.AutoHatch and tick % 4 == 0 then
+				hatchBest(player)          -- every 2s
+			end
+			if d.Settings.AutoEquipBest and tick % 4 == 0 then
+				equipBest(player)
+			end
+		end
+	end
+end)
